@@ -4,7 +4,10 @@ Estudio empírico con datos públicos sobre el origen, el perfil y los clientes 
 
 **Autor:** Bruno Perez Borrell (Timbal AI). Noviembre de 2026. Corte de datos: 30/11/2026.
 
-- Web: https://bpb02.github.io/fde-barcelona/
-- PDF: https://bpb02.github.io/fde-barcelona/assets/fde_paper.pdf
+- Web: https://fde-barcelona.vercel.app/
+- Personas: https://fde-barcelona.vercel.app/personas
+- Grafo: https://fde-barcelona.vercel.app/grafo
+- PDF: https://fde-barcelona.vercel.app/assets/fde_paper.pdf
+- Réplica en GitHub Pages: https://bpb02.github.io/fde-barcelona/
 
-Las personas aparecen de forma agregada y anónima. Las empresas se nombran porque su información es pública. La tipografía Inter se distribuye bajo la SIL Open Font License.
+Las cifras del paper se presentan de forma agregada. En Personas y Grafo se muestran los perfiles públicos de LinkedIn usados en el estudio (nombre, empresa, rol, formación y enlace). No se publican datos de contacto ni información interna.

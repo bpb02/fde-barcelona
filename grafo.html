@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grafo de relaciones · FDE en Barcelona</title>
+<meta name="description" content="Grafo interactivo de relaciones entre Forward Deployed Engineers, empresas y universidades, a partir de perfiles públicos de LinkedIn.">
+<link rel="icon" href="assets/favicon.png">
+<link rel="stylesheet" href="assets/site.css">
+<script defer src="/_vercel/insights/script.js"></script>
+<script defer src="/_vercel/speed-insights/script.js"></script>
+</head>
+<body>
+<header class="topnav">
+  <div class="row">
+    <a class="brand" href="./"><img src="assets/timbal_mark.svg" alt="">Timbal AI Research</a>
+    <nav class="navlinks">
+      <a href="./">Estudio</a>
+      <a href="personas.html">Personas</a>
+      <a class="on" href="grafo.html">Grafo</a>
+      <a href="assets/fde_paper.pdf" target="_blank" rel="noopener">PDF</a>
+    </nav>
+  </div>
+</header>
+<div class="page" style="padding-bottom:24px">
+  <h1>Grafo de relaciones</h1>
+  <p class="lede">Cada punto es un perfil público de LinkedIn. Los nodos grandes son empresas, universidades o empresas anteriores, según el modo. Arrastra, haz zoom y pulsa una persona para ver su ficha.</p>
+  <div class="filters">
+    <select id="mode" aria-label="Tipo de relación">
+      <option value="empresa">Por empresa actual</option>
+      <option value="universidad">Por universidad</option>
+      <option value="previa">Por empresa anterior</option>
+    </select>
+    <select id="grupo" aria-label="Ubicación"><option value="">Todas las ubicaciones</option></select>
+    <input type="search" id="q" placeholder="Resaltar un nombre o empresa…" aria-label="Resaltar">
+  </div>
+  <div class="graph-wrap" id="wrap">
+    <canvas id="cv"></canvas>
+    <div class="legend" id="legend"></div>
+    <aside class="side" id="side" aria-live="polite">
+      <button class="close" type="button" aria-label="Cerrar" id="close">×</button>
+      <div id="sidebody"></div>
+    </aside>
+  </div>
+  <p class="note" style="margin-top:14px">Fuente: perfiles públicos de LinkedIn (corte 30/11/2026). En el modo universidad o empresa anterior solo se dibujan los nodos compartidos por al menos dos personas, para que el mapa sea legible. JSON: <a href="data/people.json">data/people.json</a>.</p>
+</div>
+<footer class="site"><div class="wrap"><span><img src="assets/timbal_mark.svg" alt="">Timbal AI Research · Barcelona · 2026</span><span>Datos públicos de LinkedIn · cifras con su muestra</span></div></footer>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const NAVY='#0E2034', STEEL='#577089', INK='#111111';
+const COLORS={p:'#1f3550', empresa:'#c45c26', universidad:'#2b6b5a', previa:'#6b4c9a', v:'#a3a3a3'};
+
+let PEOPLE=[], nodes=[], edges=[], selected=null, q='';
+let scale=1, tx=0, ty=0, dragging=null, panning=null;
+
+function subset(){
+  const g = $('#grupo').value;
+  return PEOPLE.filter(p => !g || p.ubicacion_grupo===g);
+}
+
+function build(){
+  const people = subset();
+  const mode = $('#mode').value;
+  const count = {};
+  people.forEach(p => {
+    if (mode==='empresa') count[p.empresa]=(count[p.empresa]||0)+1;
+    else if (mode==='universidad') (p.universidades||[]).forEach(u => count[u]=(count[u]||0)+1);
+    else (p.empresas_previas||[]).forEach(c => count[c]=(count[c]||0)+1);
+  });
+  nodes=[]; edges=[];
+  const idx={};
+  const add=(id,kind,label,r,mass)=>{
+    if (idx[id]!=null) return idx[id];
+    nodes.push({id,kind,label,r,mass,x:(Math.random()-.5)*500,y:(Math.random()-.5)*500,vx:0,vy:0});
+    return idx[id]=nodes.length-1;
+  };
+  people.forEach(p => {
+    const pi = add('p:'+p.id,'p',p.nombre,4.4,1);
+    nodes[pi].person=p;
+    let hubs=[];
+    if (mode==='empresa') hubs=[p.empresa];
+    else if (mode==='universidad') hubs=(p.universidades||[]).filter(u => count[u]>=2);
+    else hubs=(p.empresas_previas||[]).filter(c => count[c]>=2);
+    if (!hubs.length){
+      const h = add('v:none','v','Sin dato compartido',11,8);
+      edges.push({a:pi,b:h,k:.04,len:48});
+    } else {
+      hubs.forEach(h => {
+        const kind = mode==='empresa'?'empresa': mode==='universidad'?'universidad':'previa';
+        const n = count[h]||1;
+        const hi = add(kind+':'+h, kind, h, 7+2.2*Math.sqrt(n), 5+n);
+        edges.push({a:pi,b:hi,k:.08,len:28});
+      });
+    }
+  });
+  simulate();
+  fit();
+  draw();
+  $('#legend').innerHTML = `
+    <div><i style="background:${COLORS.p}"></i>Persona (${people.length})</div>
+    <div><i style="background:${COLORS[mode]||COLORS.empresa}"></i>${mode==='empresa'?'Empresa actual':mode==='universidad'?'Universidad':'Empresa anterior'}</div>`;
+}
+
+function step(alpha){
+  const n=nodes, L=n.length;
+  for(let i=0;i<L;i++){
+    const a=n[i];
+    for(let j=i+1;j<L;j++){
+      const b=n[j];
+      let dx=b.x-a.x, dy=b.y-a.y, d2=dx*dx+dy*dy;
+      if (d2>280000) continue;
+      if (d2<.01){dx=Math.random()-.5;dy=Math.random()-.5;d2=.5}
+      const d=Math.sqrt(d2);
+      let f=50*a.mass*b.mass/d2;
+      const m=a.r+b.r+3;
+      if (d<m) f+=(m-d)*.4;
+      if (f>7) f=7;
+      f*=alpha;
+      const fx=dx/d*f, fy=dy/d*f;
+      const wa=b.mass/(a.mass+b.mass), wb=a.mass/(a.mass+b.mass);
+      a.vx-=fx*wa*2; a.vy-=fy*wa*2; b.vx+=fx*wb*2; b.vy+=fy*wb*2;
+    }
+  }
+  edges.forEach(e=>{
+    const a=n[e.a], b=n[e.b];
+    const dx=b.x-a.x, dy=b.y-a.y, d=Math.sqrt(dx*dx+dy*dy)+.01;
+    const f=(d-e.len)*e.k*alpha;
+    const fx=dx/d*f, fy=dy/d*f;
+    const wa=b.mass/(a.mass+b.mass), wb=a.mass/(a.mass+b.mass);
+    a.vx+=fx*wa*2; a.vy+=fy*wa*2; b.vx-=fx*wb*2; b.vy-=fy*wb*2;
+  });
+  n.forEach(a=>{
+    const gk=a.kind==='p'?.001:.004;
+    a.vx-=a.x*gk*alpha; a.vy-=a.y*gk*alpha;
+    a.vx*=.78; a.vy*=.78;
+    a.x+=a.vx; a.y+=a.vy;
+  });
+}
+function simulate(){
+  for(let i=0;i<120;i++) step(Math.max(.15,1-i/140));
+  let al=.35;
+  while(al>.02){ step(al); step(al); al*=.985; }
+}
+
+function size(){
+  const cv=$('#cv'), wrap=$('#wrap'), dpr=Math.min(2,window.devicePixelRatio||1);
+  const w=wrap.clientWidth, h=wrap.clientHeight;
+  cv.width=w*dpr; cv.height=h*dpr;
+  cv.style.width=w+'px'; cv.style.height=h+'px';
+  const ctx=cv.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  return {cv,ctx,w,h};
+}
+function toScreen(n, w, h){ return {x:n.x*scale+tx+w/2, y:n.y*scale+ty+h/2}; }
+function fit(){
+  if(!nodes.length) return;
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  nodes.forEach(n=>{x0=Math.min(x0,n.x);x1=Math.max(x1,n.x);y0=Math.min(y0,n.y);y1=Math.max(y1,n.y)});
+  const {w,h}=(() => {const r=$('#wrap').getBoundingClientRect(); return {w:r.width,h:r.height}})();
+  const sx = w/Math.max(40,x1-x0+80), sy=h/Math.max(40,y1-y0+80);
+  scale=Math.min(sx,sy,2.2);
+  tx=-(x0+x1)/2*scale; ty=-(y0+y1)/2*scale;
+}
+
+function hit(px,py){
+  const {w,h}=(() => {const r=$('#wrap').getBoundingClientRect(); return {w:r.width,h:r.height}})();
+  let best=null, bd=1e9;
+  for (let i=nodes.length-1;i>=0;i--){
+    const n=nodes[i], s=toScreen(n,w,h);
+    const d=Math.hypot(px-s.x, py-s.y);
+    if (d<=n.r*scale+4 && d<bd){ best=n; bd=d; }
+  }
+  return best;
+}
+
+function draw(){
+  const {ctx,w,h}=size();
+  ctx.clearRect(0,0,w,h);
+  const qq=q.trim().toLowerCase();
+  ctx.lineWidth=Math.max(.4, .7*scale);
+  edges.forEach(e=>{
+    const a=toScreen(nodes[e.a],w,h), b=toScreen(nodes[e.b],w,h);
+    ctx.strokeStyle='rgba(87,112,137,.35)';
+    ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+  });
+  const order=[...nodes].sort((a,b)=>(a.kind==='p'?0:1)-(b.kind==='p'?0:1));
+  order.forEach(n=>{
+    const s=toScreen(n,w,h);
+    const match = !qq || n.label.toLowerCase().includes(qq) || (n.person && (n.person.empresa||'').toLowerCase().includes(qq));
+    ctx.globalAlpha = qq && !match ? .18 : 1;
+    ctx.fillStyle = COLORS[n.kind]||INK;
+    ctx.beginPath(); ctx.arc(s.x,s.y, n.r*scale, 0, Math.PI*2); ctx.fill();
+    if (selected && n.id===selected.id){
+      ctx.strokeStyle='#111'; ctx.lineWidth=2; ctx.stroke();
+    }
+    if (n.kind!=='p' || (scale>1.15 && match) || (selected && n.id===selected.id) || (qq && match && n.kind==='p')){
+      ctx.fillStyle = n.kind==='p'?NAVY:STEEL;
+      ctx.font = `${n.kind==='p'?10:11}px Inter,system-ui,sans-serif`;
+      ctx.textAlign='left'; ctx.textBaseline='middle';
+      ctx.fillText(n.label, s.x + n.r*scale + 4, s.y);
+    }
+    ctx.globalAlpha=1;
+  });
+}
+
+function openSide(n){
+  selected=n;
+  const box=$('#side'), body=$('#sidebody');
+  if (n.kind==='p' && n.person){
+    const p=n.person;
+    const unis=(p.universidades||[]).join(', ')||'—';
+    const prev=(p.empresas_previas||[]).join(', ')||'—';
+    const yrs=p.anos_desde_fin_estudios==null?'—':p.anos_desde_fin_estudios;
+    body.innerHTML = `<h3>${esc(p.nombre)}</h3>
+      <p><b>${esc(p.rol)}</b><br>${esc(p.empresa)} · ${esc(p.familia_rol)}</p>
+      <p>${esc(p.ubicacion||p.ubicacion_grupo)} · ${esc(p.estado)}</p>
+      <p>Universidad: ${esc(unis)}<br>Carrera: ${esc(p.grado||'—')}<br>Trayectoria: ${esc(prev)}<br>Años desde fin de estudios: ${esc(yrs)}${p.inicio_rol? '<br>Inicio del rol: '+esc(p.inicio_rol):''}</p>
+      ${p.linkedin?`<p><a href="${esc(p.linkedin)}" target="_blank" rel="noopener">Perfil de LinkedIn</a></p>`:''}`;
+  } else {
+    const kind = n.kind==='empresa'?'Empresa': n.kind==='universidad'?'Universidad': n.kind==='previa'?'Empresa anterior':'Grupo';
+    const linked = edges.filter(e => nodes[e.a]===n || nodes[e.b]===n).length;
+    body.innerHTML = `<h3>${esc(n.label)}</h3><p>${kind}. Conectado con ${linked} perfiles en esta vista.</p>`;
+  }
+  box.classList.add('on');
+  draw();
+}
+
+const cv=$('#cv');
+cv.addEventListener('pointerdown', ev=>{
+  const r=cv.getBoundingClientRect();
+  const n=hit(ev.clientX-r.left, ev.clientY-r.top);
+  if (n){ dragging={n, x:ev.clientX, y:ev.clientY}; openSide(n); }
+  else { panning={x:ev.clientX,y:ev.clientY,tx,ty}; selected=null; $('#side').classList.remove('on'); draw(); }
+  cv.classList.add('dragging');
+  cv.setPointerCapture(ev.pointerId);
+});
+cv.addEventListener('pointermove', ev=>{
+  if (dragging){
+    const {w,h}=(() => {const r=$('#wrap').getBoundingClientRect(); return {w:r.width,h:r.height}})();
+    dragging.n.x += (ev.clientX-dragging.x)/scale;
+    dragging.n.y += (ev.clientY-dragging.y)/scale;
+    dragging.x=ev.clientX; dragging.y=ev.clientY;
+    draw();
+  } else if (panning){
+    tx = panning.tx + (ev.clientX-panning.x);
+    ty = panning.ty + (ev.clientY-panning.y);
+    draw();
+  }
+});
+cv.addEventListener('pointerup', ()=>{ dragging=null; panning=null; cv.classList.remove('dragging'); });
+cv.addEventListener('wheel', ev=>{
+  ev.preventDefault();
+  const r=cv.getBoundingClientRect();
+  const mx=ev.clientX-r.left-r.width/2, my=ev.clientY-r.top-r.height/2;
+  const old=scale;
+  scale = Math.min(4, Math.max(.25, scale * (ev.deltaY<0?1.12:1/1.12)));
+  tx = mx - (mx-tx)*scale/old;
+  ty = my - (my-ty)*scale/old;
+  draw();
+}, {passive:false});
+$('#close').onclick=()=>{ selected=null; $('#side').classList.remove('on'); draw(); };
+window.addEventListener('resize', draw);
+
+fetch('data/people.json').then(r=>r.json()).then(j=>{
+  PEOPLE=j.people||[];
+  const g=$('#grupo');
+  [...new Set(PEOPLE.map(p=>p.ubicacion_grupo).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'))
+    .forEach(v=>{ const o=document.createElement('option'); o.textContent=v; g.appendChild(o); });
+  build();
+});
+['mode','grupo'].forEach(id => $('#'+id).addEventListener('change', ()=>{ selected=null; $('#side').classList.remove('on'); build(); }));
+$('#q').addEventListener('input', e=>{ q=e.target.value; draw(); });
+</script>
+</body>
+</html>

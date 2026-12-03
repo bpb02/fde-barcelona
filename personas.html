@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Personas · FDE en Barcelona</title>
+<meta name="description" content="Directorio de perfiles públicos de LinkedIn usados en el estudio sobre Forward Deployed Engineers en Barcelona.">
+<link rel="icon" href="assets/favicon.png">
+<link rel="stylesheet" href="assets/site.css">
+<script defer src="/_vercel/insights/script.js"></script>
+<script defer src="/_vercel/speed-insights/script.js"></script>
+</head>
+<body>
+<header class="topnav">
+  <div class="row">
+    <a class="brand" href="./"><img src="assets/timbal_mark.svg" alt="">Timbal AI Research</a>
+    <nav class="navlinks">
+      <a href="./">Estudio</a>
+      <a class="on" href="personas.html">Personas</a>
+      <a href="grafo.html">Grafo</a>
+      <a href="assets/fde_paper.pdf" target="_blank" rel="noopener">PDF</a>
+    </nav>
+  </div>
+</header>
+<div class="page">
+  <h1>Personas</h1>
+  <p class="lede">Perfiles públicos de LinkedIn localizados para el estudio (corte 30/11/2026). Puedes filtrar y ordenar por empresa, rol, universidad, trayectoria y años desde el fin de estudios.</p>
+  <p class="note">Solo se publica lo que aparece en perfiles públicos: nombre, empresa, rol, formación, empresas anteriores y enlace a LinkedIn. No hay correos, teléfonos ni datos internos. Las cifras agregadas del paper no cambian: el directorio es la muestra subyacente, más tres perfiles públicos de Timbal AI.</p>
+  <div class="filters" id="filters">
+    <input type="search" id="q" placeholder="Buscar nombre, empresa, rol, universidad…" aria-label="Buscar">
+    <select id="grupo" aria-label="Ubicación"><option value="">Todas las ubicaciones</option></select>
+    <select id="fam" aria-label="Familia de rol"><option value="">Todas las familias</option></select>
+    <select id="emp" aria-label="Empresa"><option value="">Todas las empresas</option></select>
+    <select id="uni" aria-label="Universidad"><option value="">Todas las universidades</option></select>
+    <select id="est" aria-label="Estado"><option value="">Cualquier estado</option></select>
+  </div>
+  <div class="meta-row"><span id="count"></span><span>Fuente: LinkedIn público · JSON: <a href="data/people.json">data/people.json</a></span></div>
+  <div style="overflow:auto">
+    <table class="dir" id="tabla">
+      <thead>
+        <tr>
+          <th data-k="nombre">Nombre</th>
+          <th data-k="empresa">Empresa</th>
+          <th data-k="rol">Rol</th>
+          <th data-k="familia_rol">Familia</th>
+          <th data-k="ubicacion_grupo">Ubicación</th>
+          <th data-k="universidades">Universidad</th>
+          <th data-k="grado">Carrera</th>
+          <th data-k="empresas_previas">Trayectoria</th>
+          <th data-k="anos_desde_fin_estudios">Años*</th>
+          <th data-k="inicio_rol">Inicio rol</th>
+          <th data-k="estado">Estado</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <p class="note" style="margin-top:18px">* Años desde el fin de estudios, cuando el perfil indica el año de graduación. La antigüedad en el rol aparece en el JSON cuando hay fecha de inicio.</p>
+</div>
+<footer class="site"><div class="wrap"><span><img src="assets/timbal_mark.svg" alt="">Timbal AI Research · Barcelona · 2026</span><span>Datos públicos de LinkedIn · cifras con su muestra</span></div></footer>
+<script>
+const $ = (s, el=document) => el.querySelector(s);
+let DATA = [], sortKey = 'empresa', sortDir = 1;
+
+const esc = s => String(s??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function val(p,k){
+  const v = p[k];
+  if (Array.isArray(v)) return v.join('; ');
+  if (v===null || v===undefined) return '';
+  return v;
+}
+
+function apply(){
+  const q = $('#q').value.trim().toLowerCase();
+  const grupo = $('#grupo').value, fam = $('#fam').value, emp = $('#emp').value, uni = $('#uni').value, est = $('#est').value;
+  let rows = DATA.filter(p => {
+    if (grupo && p.ubicacion_grupo !== grupo) return false;
+    if (fam && p.familia_rol !== fam) return false;
+    if (emp && p.empresa !== emp) return false;
+    if (uni && !(p.universidades||[]).includes(uni)) return false;
+    if (est && p.estado !== est) return false;
+    if (q){
+      const blob = [p.nombre,p.empresa,p.rol,p.familia_rol,p.ubicacion,(p.universidades||[]).join(' '),p.grado,p.otros_estudios,(p.empresas_previas||[]).join(' ')].join(' ').toLowerCase();
+      if (!blob.includes(q)) return false;
+    }
+    return true;
+  });
+  rows.sort((a,b) => {
+    let av = val(a,sortKey), bv = val(b,sortKey);
+    const an = typeof a[sortKey] === 'number', bn = typeof b[sortKey] === 'number';
+    if (an || bn){
+      av = a[sortKey]; bv = b[sortKey];
+      if (av==null) return 1; if (bv==null) return -1;
+      return (av-bv)*sortDir;
+    }
+    return String(av).localeCompare(String(bv),'es',{sensitivity:'base'})*sortDir;
+  });
+  const tb = $('#tabla tbody');
+  tb.innerHTML = rows.map(p => {
+    const name = p.linkedin ? `<a class="li" href="${esc(p.linkedin)}" target="_blank" rel="noopener">${esc(p.nombre)}</a>` : esc(p.nombre);
+    const unis = (p.universidades||[]).map(u=>`<span class="pill">${esc(u)}</span>`).join(' ') || '<span class="muted">—</span>';
+    const prev = (p.empresas_previas||[]).length ? esc((p.empresas_previas||[]).join(', ')) : '<span class="muted">—</span>';
+    const yrs = p.anos_desde_fin_estudios==null ? '<span class="muted">—</span>' : esc(p.anos_desde_fin_estudios);
+    return `<tr>
+      <td>${name}</td>
+      <td>${esc(p.empresa)}</td>
+      <td>${esc(p.rol)}</td>
+      <td>${esc(p.familia_rol)}</td>
+      <td>${esc(p.ubicacion_grupo||p.ubicacion)}</td>
+      <td>${unis}</td>
+      <td>${p.grado?esc(p.grado):'<span class="muted">—</span>'}</td>
+      <td>${prev}</td>
+      <td>${yrs}</td>
+      <td>${p.inicio_rol?esc(p.inicio_rol):'<span class="muted">—</span>'}</td>
+      <td>${esc(p.estado)}</td>
+    </tr>`;
+  }).join('');
+  $('#count').textContent = `${rows.length} de ${DATA.length} perfiles`;
+}
+
+function fillSelect(id, values, allLabel){
+  const s = $(id);
+  const cur = s.value;
+  const opts = [...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+  s.innerHTML = `<option value="">${allLabel}</option>` + opts.map(v=>`<option>${esc(v)}</option>`).join('');
+  if (opts.includes(cur)) s.value = cur;
+}
+
+fetch('data/people.json').then(r=>r.json()).then(j=>{
+  DATA = j.people||[];
+  fillSelect('#grupo', DATA.map(p=>p.ubicacion_grupo), 'Todas las ubicaciones');
+  fillSelect('#fam', DATA.map(p=>p.familia_rol), 'Todas las familias');
+  fillSelect('#emp', DATA.map(p=>p.empresa), 'Todas las empresas');
+  fillSelect('#uni', DATA.flatMap(p=>p.universidades||[]), 'Todas las universidades');
+  fillSelect('#est', DATA.map(p=>p.estado), 'Cualquier estado');
+  apply();
+});
+
+['q','grupo','fam','emp','uni','est'].forEach(id => $( '#'+id ).addEventListener('input', apply));
+document.querySelectorAll('#tabla th').forEach(th => th.addEventListener('click', () => {
+  const k = th.dataset.k;
+  if (sortKey===k) sortDir*=-1; else { sortKey=k; sortDir=1; }
+  apply();
+}));
+</script>
+</body>
+</html>
